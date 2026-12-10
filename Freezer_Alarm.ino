@@ -5,17 +5,33 @@
 //I added graphing routines to this code on 5/5/23, the date of June Penmans Funeral.
 //Had a bad back, all of that code was done using a laptop while lying down...
 
+//updating to run on ide 2.3.11
+//fixed ip address .8
 
+
+#include <ESP8266WebServer.h> 
 #include <ESP8266WiFi.h>
-#include <WiFiClientSecureAxTLS.h>
+//#include <WiFiClientSecureAxTLS.h>
+#include <WiFiClientSecure.h>
+#include <ArduinoOTA.h>
+
 //#include <WiFiClient.h>
 //#include <ESP8266WebServer.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
 
 // Replace these with your own Wi-Fi credentials
-const char* ssid = "A_Virtual_Information_Ext";
-const char* password = "BananaRock";
+//const char* ssid = "A_Virtual_Information_Ext";
+//const char* password = "BananaRock";
+
+const char* ssid = "SmartStuff";
+const char* password = "Password123456";
+IPAddress local_IP(192, 168, 1, 8); // testing fixed IP address for the watchdog collector (this code)
+IPAddress gateway(192, 168, 1, 1);
+IPAddress subnet(255, 255, 255, 0);
+IPAddress primaryDNS(8, 8, 8, 8);    // Google DNS (crucial for NTP time sync)
+IPAddress secondaryDNS(8, 8, 4, 4);  // Optional backup DNS
+
 boolean connectWifi();
 boolean wifiConnected = false;
 boolean OverTemp = false;
@@ -61,7 +77,7 @@ float MinTemperature = 0.0;// freezer will likely never get this warm, and will 
 // Set up the web server
 //ESP8266WebServer server(80);
 
-const char* WatchDogHost = "192.168.1.60"; // ip address of the watchdog esp8266
+const char* WatchDogHost = "192.168.1.4"; // ip address of the smart home watchdog 
 long WatchDogCounterLoopThreshold = 60;// 60 is about 60 secs
 long WatchDogSecondCounter = 0;
 
@@ -138,9 +154,9 @@ void setup() {
   // Set up serial communication for debugging
   Serial.begin(115200);
   delay(2000); // let the serial port initistalsation crap complete
-    Serial.println("Booting - Freezer Alarm...");
+    Serial.println("Booting - Freezer Alarm Dec 2026...");
   delay(1000);
-  Serial.println("Booting - Freezer Alarm...");
+ Serial.println("Booting - Freezer Alarm Dec 2026...");
   Serial.println("flashing LED on GPIO2 (if supported)...");
   //flash GPIO2 (if supported) fast a few times to indicate CPU is booting
   digitalWrite(LedPin, LOW);
@@ -158,6 +174,8 @@ void setup() {
   Serial.println("Delaying a bit...");
   delay(2000);
 
+ WiFi.setSleepMode(WIFI_NONE_SLEEP);
+
 // Initialise wifi connection
   wifiConnected = connectWifi();
 
@@ -171,10 +189,7 @@ void setup() {
     digitalWrite(LedPin, LOW);
     delay(1000);
     digitalWrite(LedPin, HIGH);
-    delay(1000);
-    digitalWrite(LedPin, LOW);
-    delay(1000);
-    digitalWrite(LedPin, HIGH);
+
 
   }
   
@@ -272,10 +287,30 @@ for (HourlyTempArrayIndex=0; HourlyTempArrayIndex<=100; HourlyTempArrayIndex = H
  
   
   Serial.println("VOID setup completed");
-}
+    Serial.println("flashing slow to indicate setup complete...");
+
+    digitalWrite(LedPin, LOW);
+    delay(1000);
+    digitalWrite(LedPin, HIGH);
+    delay(1000);
+    digitalWrite(LedPin, LOW);
+    delay(1000);
+    digitalWrite(LedPin, HIGH);
+    delay(1000);
+    digitalWrite(LedPin, LOW);
+    delay(1000);
+    digitalWrite(LedPin, HIGH);
+
+} // end of setup
 
 
 void loop() {
+
+  if (WiFi.status() != WL_CONNECTED) {
+    delay(1);
+    connectWifi();
+    return;
+}
   //Serial.print("void loop starting");
   // Door Switch monitoring 
   DoorSwitchState = digitalRead(DoorSwitchPin); 
@@ -1020,6 +1055,13 @@ boolean connectWifi() {
   int i = 0;
 
   WiFi.mode(WIFI_STA);
+
+          // Configures static IP address
+        if (!WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS)) {
+          Serial.println("STA Failed to configure");
+
+        }
+
   WiFi.begin(ssid, password);
   Serial.println("");
   Serial.println("Connecting to WiFi Network");
