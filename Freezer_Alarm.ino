@@ -7,6 +7,8 @@
 
 //updating to run on ide 2.3.11
 //fixed ip address .8
+//allows OTA
+
 
 
 #include <ESP8266WebServer.h> 
@@ -21,11 +23,11 @@
 #include <DallasTemperature.h>
 
 // Replace these with your own Wi-Fi credentials
-//const char* ssid = "A_Virtual_Information_Ext";
-//const char* password = "BananaRock";
+const char* ssid = "A_Virtual_Information_Ext";
+const char* password = "BananaRock";
 
-const char* ssid = "SmartStuff";
-const char* password = "Password123456";
+//const char* ssid = "SmartStuff";
+//const char* password = "Password123456";
 IPAddress local_IP(192, 168, 1, 8); // testing fixed IP address for the watchdog collector (this code)
 IPAddress gateway(192, 168, 1, 1);
 IPAddress subnet(255, 255, 255, 0);
@@ -285,7 +287,9 @@ for (HourlyTempArrayIndex=0; HourlyTempArrayIndex<=100; HourlyTempArrayIndex = H
   }
 */
  
-  
+  ArduinoOTA.setHostname("FreezerInterface"); // Add this before begin()
+  ArduinoOTA.begin();
+
   Serial.println("VOID setup completed");
     Serial.println("flashing slow to indicate setup complete...");
 
@@ -957,6 +961,7 @@ if (Minute1Counter == 1) {
     
     
   //Serial.println("Void LOOP complete");
+      ArduinoOTA.handle();
 } // end of void loop
 
 void EventPost() {
