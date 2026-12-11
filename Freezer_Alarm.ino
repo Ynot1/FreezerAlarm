@@ -22,12 +22,15 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 
-// Replace these with your own Wi-Fi credentials
-const char* ssid = "A_Virtual_Information_Ext";
-const char* password = "BananaRock";
+int wdFailCount = 0;
+int wifiResetCount = 0;
 
-//const char* ssid = "SmartStuff";
-//const char* password = "Password123456";
+// Replace these with your own Wi-Fi credentials
+const char* RunTimessid = "A_Virtual_Information_Ext";
+const char* RunTimepassword = "BananaRock";
+
+//const char* RunTimessid = "SmartStuff";
+//const char* RunTimepassword = "Password123456";
 IPAddress local_IP(192, 168, 1, 8); // testing fixed IP address for the watchdog collector (this code)
 IPAddress gateway(192, 168, 1, 1);
 IPAddress subnet(255, 255, 255, 0);
@@ -80,7 +83,7 @@ float MinTemperature = 0.0;// freezer will likely never get this warm, and will 
 //ESP8266WebServer server(80);
 
 const char* WatchDogHost = "192.168.1.4"; // ip address of the smart home watchdog 
-long WatchDogCounterLoopThreshold = 60;// 60 is about 60 secs
+long WatchDogCounterLoopThreshold = 30;// 60 is about 60 secs
 long WatchDogSecondCounter = 0;
 
 int   AlarmNumber = 35 ;// defines which Virtual Button number is passed to the watchdog proxy and then triggered in Virtual Button land 
@@ -176,7 +179,7 @@ void setup() {
   Serial.println("Delaying a bit...");
   delay(2000);
 
- WiFi.setSleepMode(WIFI_NONE_SLEEP);
+ //WiFi.setSleepMode(WIFI_NONE_SLEEP);
 
 // Initialise wifi connection
   wifiConnected = connectWifi();
@@ -964,85 +967,135 @@ if (Minute1Counter == 1) {
       ArduinoOTA.handle();
 } // end of void loop
 
-void EventPost() {
-TwitchLED();
-// assumes AlarmNumber set to desired Proxy call to be made
 
-// 26 is freezer overtemp alarm, 27 is door open too long
 
-  Serial.print("Requesting POST to WatchDog ");
-  Serial.println(AlarmNumber);
 
+// 1. Shared leak-free HTTP sender
+bool sendToWatchdog(const char* prefix) {
   WiFiClient client;
-  const int httpPort = 80;
-  if (!client.connect(WatchDogHost, httpPort)) {
+  client.setTimeout(3000);
+
+  if (!client.connect(WatchDogHost, 80)) {
     Serial.println("connection failed");
-    return;
+    client.stop();
+    return false;
   }
 
-String data = "";
+  client.println("POST / HTTP/1.1");
+  client.print("Host: ");
+  client.print(prefix);
+  client.println(AlarmNumber);
+  client.println("Accept: */*");
+  client.println("Connection: close");
+  client.println("Content-Type: application/x-www-form-urlencoded");
+  client.println("Content-Length: 0");
+  client.println();
 
-   
-   
-   // Send request to the server:
-   client.println("POST / HTTP/1.1");
-   client.println("Host: ProxyRequest" +(String(AlarmNumber))); // this endpoint value gets to the server and is used to transfer the identity of the calling slave
-   client.println("Accept: */*"); // this gets to the server!
-   client.println("Content-Type: application/x-www-form-urlencoded");
-   client.print("Content-Length: ");
-   client.println(data.length());
-   client.println();
-   client.print(data);
+  // Wait briefly for server reply and drain RX buffer so socket closes cleanly
+  unsigned long timeout = millis();
+  while (client.available() == 0 && millis() - timeout < 1000) {
+    delay(10);
+  }
+  while (client.available()) {
+    client.read();
+  }
+
+  client.stop(); // Always close unconditionally
+  Serial.println("closing connection");
+  return true;
+}
+
+// 2. Serial-logged Wi-Fi reset helper
+void resetWiFiConnection() {
+  wifiResetCount++;
   
-   delay(500); // Can be changed
-  if (client.connected()) { 
-    client.stop();  // DISCONNECT FROM THE SERVER
+  Serial.println("========================================");
+  Serial.print("[");
+  Serial.print(millis() / 1000);
+  Serial.print("s] WIFI RESET #");
+  Serial.print(wifiResetCount);
+  Serial.println(": 3 consecutive HTTP fails");
+  
+  Serial.print("Pre-reset WiFi status: ");
+  Serial.print(WiFi.status());
+  Serial.print(" | RSSI: ");
+  Serial.print(WiFi.RSSI());
+  Serial.println(" dBm");
+
+  WiFi.disconnect();
+  delay(500);
+  WiFi.begin(RunTimessid, RunTimepassword);
+
+  Serial.print("Reconnecting");
+  unsigned long startAttempt = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 8000) {
+    delay(250);
+    Serial.print(".");
   }
   Serial.println();
-  Serial.println("closing connection");
-  delay(1000);
-}// end EventPost
 
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("[");
+    Serial.print(millis() / 1000);
+    Serial.print("s] Reconnected! IP: ");
+    Serial.print(WiFi.localIP());
+    Serial.print(" | RSSI: ");
+    Serial.print(WiFi.RSSI());
+    Serial.println(" dBm");
+  } else {
+    Serial.print("[");
+    Serial.print(millis() / 1000);
+    Serial.print("s] Reconnect timed out (status ");
+    Serial.print(WiFi.status());
+    Serial.println(") - will retry next cycle.");
+  }
+  Serial.println("========================================");
+}
+
+// 3. Routine freezer watchdog heartbeat (AlarmNumber = 35)
 void WatchDogPost() {
-
-TwitchLED();
-
-// assumes AlarmNumber set to desired VB call to be made
-
-// 35 is freezer watchdog
-
-  Serial.print("Requesting POST to WatchDog ");
+  TwitchLED();
+  Serial.print("[");
+  Serial.print(millis() / 1000);
+  Serial.print("s] Requesting POST to WatchDog ");
   Serial.println(AlarmNumber);
 
-  WiFiClient client;
-  const int httpPort = 80;
-  if (!client.connect(WatchDogHost, httpPort)) {
-    Serial.println("connection failed");
-    return;
+  if (sendToWatchdog("WatchDog Endpoint")) {
+    wdFailCount = 0;
+  } else {
+    wdFailCount++;
+    Serial.print(" -> POST failed (consecutive fails: ");
+    Serial.print(wdFailCount);
+    Serial.println("/3)");
+    
+    if (wdFailCount >= 3) {
+      wdFailCount = 0;
+      resetWiFiConnection();
+    }
   }
+}
 
-String data = "";
+// 4. Urgent freezer overtemp (26) / door open (27) event POST
+void EventPost() {
+  TwitchLED();
+  Serial.print("[");
+  Serial.print(millis() / 1000);
+  Serial.print("s] URGENT ProxyRequest to WatchDog ");
+  Serial.println(AlarmNumber);
 
-   
-   
-   // Send request to the server:
-   client.println("POST / HTTP/1.1");
-   client.println("Host: WatchDog Endpoint" +(String(AlarmNumber))); // this endpoint value gets to the server and is used to transfer the identity of the calling slave
-   client.println("Accept: */*"); // this gets to the server!
-   client.println("Content-Type: application/x-www-form-urlencoded");
-   client.print("Content-Length: ");
-   client.println(data.length());
-   client.println();
-   client.print(data);
-  
-   delay(500); // Can be changed
-  if (client.connected()) { 
-    client.stop();  // DISCONNECT FROM THE SERVER
+  // Retry up to 3 times immediately so a real freezer alarm isn't missed
+  for (int attempt = 1; attempt <= 3; attempt++) {
+    if (sendToWatchdog("ProxyRequest")) {
+      wdFailCount = 0;
+      return;
+    }
+    Serial.print(" -> Alarm send failed (attempt ");
+    Serial.print(attempt);
+    Serial.println("/3), resetting WiFi...");
+    resetWiFiConnection();
   }
-  Serial.println();
-  Serial.println("closing connection");
-  delay(1000);
-}// end WatchDogPost
+}
+
 
 void TwitchLED () {
 
@@ -1061,13 +1114,17 @@ boolean connectWifi() {
 
   WiFi.mode(WIFI_STA);
 
+  WiFi.setSleepMode(WIFI_NONE_SLEEP); // lets add this to everything, like the OTA stuff
+      WiFi.setAutoReconnect(true);
+      WiFi.persistent(false); // Prevents wearing out flash on reconnects
+
           // Configures static IP address
         if (!WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS)) {
           Serial.println("STA Failed to configure");
 
         }
 
-  WiFi.begin(ssid, password);
+  WiFi.begin(RunTimessid, RunTimepassword);
   Serial.println("");
   Serial.println("Connecting to WiFi Network");
 
@@ -1086,7 +1143,7 @@ boolean connectWifi() {
   if (state) {
     Serial.println("");
     Serial.print("Connected to ");
-    Serial.println(ssid);
+    Serial.println(RunTimessid);
     Serial.print("IP address: ");
     Serial.println(WiFi.localIP());
   }
